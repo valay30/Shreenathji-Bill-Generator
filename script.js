@@ -1,4 +1,4 @@
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', function () {
     // Get all elements from the DOM
     const calendarEl = document.getElementById('calendar');
     const monthYearEl = document.getElementById('month-year');
@@ -14,6 +14,14 @@ document.addEventListener('DOMContentLoaded', function() {
     const customerNameInput = document.getElementById('customerName');
     const phoneNumberInput = document.getElementById('phoneNumber');
     const addDataBtn = document.getElementById('add-data-btn');
+
+    // Profile modal elements
+    const profileBtn = document.getElementById('profile-btn');
+    const profileModal = document.getElementById('profile-modal');
+    const profileCloseBtn = document.getElementById('profile-close-btn');
+    const customerSearch = document.getElementById('customer-search');
+    const searchResults = document.getElementById('search-results');
+    const newCustomerBtn = document.getElementById('new-customer-btn');
 
     // Liter modal elements
     const literModal = document.getElementById('liter-modal');
@@ -31,6 +39,141 @@ document.addEventListener('DOMContentLoaded', function() {
     // App state
     let currentDate = new Date();
     let selectedDays = new Map(); // Stores date string as key and liters as value
+
+
+
+    // --- Customer Management Functions ---
+    async function searchCustomers(searchTerm) {
+        if (searchTerm.length < 1) {
+            searchResults.classList.add('hidden');
+            return;
+        }
+
+        try {
+            const { data, error } = await supabaseClient
+                .from('customers')
+                .select('*')
+                .ilike('name', `%${searchTerm}%`)
+                .limit(10);
+
+            if (error) throw error;
+
+            displaySearchResults(data);
+        } catch (error) {
+            console.error('Error searching customers:', error);
+            showAlert('Error searching customers. Please try again.');
+        }
+    }
+
+    function displaySearchResults(customers) {
+        searchResults.innerHTML = '';
+
+        if (customers.length === 0) {
+            searchResults.innerHTML = '<div class="p-3 text-gray-500 text-center">No customers found</div>';
+        } else {
+            customers.forEach(customer => {
+                const resultDiv = document.createElement('div');
+                resultDiv.className = 'p-3 hover:bg-gray-100 cursor-pointer border-b border-gray-100';
+                resultDiv.innerHTML = `
+                <div class="font-medium">${customer.name}</div>
+                <div class="text-sm text-gray-600">${customer.mobile_number}</div>
+            `;
+                resultDiv.addEventListener('click', () => selectCustomer(customer));
+                searchResults.appendChild(resultDiv);
+            });
+        }
+
+        searchResults.classList.remove('hidden');
+    }
+
+    function selectCustomer(customer) {
+        customerNameInput.value = customer.name;
+        phoneNumberInput.value = customer.mobile_number;
+        profileModal.classList.add('hidden');
+        updateBill();
+    }
+
+    async function saveCustomerToDatabase() {
+        const customerName = customerNameInput.value.trim();
+        const mobileNumber = phoneNumberInput.value.trim();
+
+        if (!customerName || !mobileNumber || mobileNumber.length !== 10) {
+            showAlert('Please enter valid customer name and 10-digit mobile number.');
+            return false;
+        }
+
+        try {
+            const { data, error } = await supabaseClient
+                .from('customers')
+                .upsert([
+                    {
+                        name: customerName,
+                        mobile_number: mobileNumber
+                    }
+                ], {
+                    onConflict: 'mobile_number'
+                });
+
+            if (error) throw error;
+            return true;
+        } catch (error) {
+            console.error('Error saving customer:', error);
+            showAlert('Error saving customer data. Please try again.');
+            return false;
+        }
+    }
+
+
+// Add this new function after the saveCustomerToDatabase function (around line 85)
+async function saveBillToDatabase() {
+    const customerName = customerNameInput.value.trim();
+    const mobileNumber = phoneNumberInput.value.trim();
+    const billingPeriod = monthYearEl.textContent;
+    const totalLiters = Array.from(selectedDays.values()).reduce((sum, liters) => sum + liters, 0);
+    const pricePerLiter = parseFloat(pricePerLiterInput.value) || 0;
+    const totalAmount = totalLiters * pricePerLiter;
+
+    if (!customerName || !mobileNumber || selectedDays.size === 0) {
+        showAlert('Please fill customer details and select at least one day.');
+        return false;
+    }
+
+    try {
+        console.log('Attempting to save bill details:', {
+            customer_name: customerName,
+            mobile_number: mobileNumber,
+            billing_period: billingPeriod,
+            milk_quantity: totalLiters,
+            price_per_liter: pricePerLiter,
+            total_amount: totalAmount
+        });
+
+        const { data, error } = await supabaseClient
+            .from('bill_details')
+            .insert([
+                {
+                    customer_name: customerName,
+                    mobile_number: mobileNumber,
+                    billing_period: billingPeriod,
+                    milk_quantity: totalLiters,
+                    price_per_liter: pricePerLiter,
+                    total_amount: totalAmount
+                }
+            ]);
+
+        if (error) {
+            console.error('Supabase error details:', error);
+            throw error;
+        }
+        
+        console.log('Bill details saved successfully:', data);
+        return true;
+    } catch (error) {
+        console.error('Error saving bill details:', error);
+        showAlert(`Error saving bill details: ${error.message}. Please try again.`);
+        return false;
+    }
+}
 
     // --- Calendar Logic ---
     function generateCalendar(date) {
@@ -80,7 +223,7 @@ document.addEventListener('DOMContentLoaded', function() {
             calendarEl.appendChild(dayEl);
         }
     }
-            
+
     function handleDayClick(dayEl, dateStr) {
         if (dayEl.classList.contains('selected')) {
             modalTargetDay = dateStr;
@@ -108,7 +251,7 @@ document.addEventListener('DOMContentLoaded', function() {
         totalDaysEl.textContent = totalDays;
         totalLitersEl.textContent = `${totalLiters.toFixed(2)} Liters`;
         totalAmountEl.textContent = `₹ ${totalAmount.toFixed(2)}`;
-                
+
         generateCalendar(currentDate);
     }
 
@@ -126,7 +269,7 @@ document.addEventListener('DOMContentLoaded', function() {
         generateCalendar(currentDate);
         updateBill();
     }
-            
+
     // --- WhatsApp Message Formatting ---
     function getBillAsText() {
         const customerName = customerNameInput.value.trim() || 'Valued Customer';
@@ -144,7 +287,7 @@ document.addEventListener('DOMContentLoaded', function() {
         billText += `Total Amount: *₹${totalAmount.toFixed(2)}*\n`;
         billText += `(Rate: ₹${pricePerLiter.toFixed(2)}/L)\n\n`;
 
-        if(selectedDays.size > 0) {
+        if (selectedDays.size > 0) {
             const allQuantitiesAreOne = Array.from(selectedDays.values()).every(l => l === 1);
             const sortedDays = Array.from(selectedDays.keys()).sort();
 
@@ -196,372 +339,457 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             billText += `\n\n`;
         }
-                
+
         billText += `Thank you! 🙏`;
-                
+
         return billText;
     }
 
-            // --- Modals ---
-            function showAlert(message) {
-                alertMessage.textContent = message;
-                alertModal.classList.remove('hidden');
-            }
+    // --- Modals ---
+    function showAlert(message) {
+        alertMessage.textContent = message;
+        alertModal.classList.remove('hidden');
+    }
 
-            // --- Event Listeners ---
-            prevMonthBtn.addEventListener('click', () => {
-                currentDate.setMonth(currentDate.getMonth() - 1);
-                wholeMonthCheckbox.checked = false;
-                selectedDays.clear();
-                generateCalendar(currentDate);
-                updateBill();
-            });
+    // --- Event Listeners ---
+    prevMonthBtn.addEventListener('click', () => {
+        currentDate.setMonth(currentDate.getMonth() - 1);
+        wholeMonthCheckbox.checked = false;
+        selectedDays.clear();
+        generateCalendar(currentDate);
+        updateBill();
+    });
 
-            nextMonthBtn.addEventListener('click', () => {
-                currentDate.setMonth(currentDate.getMonth() + 1);
-                wholeMonthCheckbox.checked = false;
-                selectedDays.clear();
-                generateCalendar(currentDate);
-                updateBill();
-            });
-            
-            wholeMonthCheckbox.addEventListener('change', selectAllDaysInMonth);
-            pricePerLiterInput.addEventListener('input', updateBill);
-            customerNameInput.addEventListener('input', updateBill);
-            
-            modalSaveBtn.addEventListener('click', () => {
-                const newLiters = parseFloat(literInput.value);
-                if (!isNaN(newLiters) && newLiters > 0) {
-                    selectedDays.set(modalTargetDay, newLiters);
-                } else {
-                    selectedDays.delete(modalTargetDay);
-                }
-                literModal.classList.add('hidden');
-                updateBill();
-            });
+    nextMonthBtn.addEventListener('click', () => {
+        currentDate.setMonth(currentDate.getMonth() + 1);
+        wholeMonthCheckbox.checked = false;
+        selectedDays.clear();
+        generateCalendar(currentDate);
+        updateBill();
+    });
 
-            modalCancelBtn.addEventListener('click', () => {
-                literModal.classList.add('hidden');
-            });
+    wholeMonthCheckbox.addEventListener('change', selectAllDaysInMonth);
+    pricePerLiterInput.addEventListener('input', updateBill);
+    customerNameInput.addEventListener('input', updateBill);
 
-            alertOkBtn.addEventListener('click', () => {
-                alertModal.classList.add('hidden');
-            });
+    modalSaveBtn.addEventListener('click', () => {
+        const newLiters = parseFloat(literInput.value);
+        if (!isNaN(newLiters) && newLiters > 0) {
+            selectedDays.set(modalTargetDay, newLiters);
+        } else {
+            selectedDays.delete(modalTargetDay);
+        }
+        literModal.classList.add('hidden');
+        updateBill();
+    });
 
-            // --- Action Buttons ---
-            sendWhatsappBtn.addEventListener('click', () => {
-                const phone = phoneNumberInput.value.trim();
-                if (!phone || phone.length < 10) {
-                    showAlert('Please enter a valid 10-digit phone number.');
-                    return;
-                }
-                if (selectedDays.size === 0) {
-                    showAlert('Please select at least one day to generate a bill.');
-                    return;
-                }
-                const billText = getBillAsText();
-                const encodedText = encodeURIComponent(billText);
-                const whatsappUrl = `https://wa.me/91${phone}?text=${encodedText}`;
-                window.open(whatsappUrl, '_blank');
-            });
+    modalCancelBtn.addEventListener('click', () => {
+        literModal.classList.add('hidden');
+    });
 
-            downloadPdfBtn.addEventListener('click', () => {
-                if (selectedDays.size === 0) {
-                    showAlert('Please select at least one day to generate a PDF.');
-                    return;
-                }
-                const { jsPDF } = window.jspdf;
-                const doc = new jsPDF();
-                
-                // --- VARIABLE MAPPING & HELPER FUNCTIONS ---
-                const customerName = customerNameInput.value.trim() || 'Customer';
-                const phoneNumberFull = "91" + phoneNumberInput.value.trim();
-                const currentMonthName = currentDate.toLocaleString('default', { month: 'long' });
-                const currentYear = currentDate.getFullYear();
-                const currentMonth = currentDate.getMonth();
+    alertOkBtn.addEventListener('click', () => {
+        alertModal.classList.add('hidden');
+    });
 
-                const pricePerLiter = parseFloat(pricePerLiterInput.value) || 0;
-                const totalLiters = Array.from(selectedDays.values()).reduce((sum, liters) => sum + liters, 0);
-                const totalAmount = totalLiters * pricePerLiter;
-                const totalDaysCount = selectedDays.size;
-                const actualDailySales = selectedDays;
+    // --- Action Buttons ---
+    sendWhatsappBtn.addEventListener('click', () => {
+        const phone = phoneNumberInput.value.trim();
+        if (!phone || phone.length < 10) {
+            showAlert('Please enter a valid 10-digit phone number.');
+            return;
+        }
+        if (selectedDays.size === 0) {
+            showAlert('Please select at least one day to generate a bill.');
+            return;
+        }
+        const billText = getBillAsText();
+        const encodedText = encodeURIComponent(billText);
+        const whatsappUrl = `https://wa.me/91${phone}?text=${encodedText}`;
+        window.open(whatsappUrl, '_blank');
+    });
 
-                const colors = {
-                    primary: [26, 188, 156],   // Teal
-                    secondary: [44, 62, 80],    // Dark Blue-Gray
-                    accent: [231, 76, 60],     // Red
-                    success: [39, 174, 96],    // Green
-                    dark: [52, 73, 94],        // Dark Gray
-                    medium: [149, 165, 166],   // Medium Gray
-                    light: [236, 240, 241],    // Light Gray
-                    white: [255, 255, 255]
-                };
+    downloadPdfBtn.addEventListener('click', () => {
+        if (selectedDays.size === 0) {
+            showAlert('Please select at least one day to generate a PDF.');
+            return;
+        }
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
 
-                const setColor = (color) => doc.setTextColor.apply(null, color);
-                const setFillColor = (color) => doc.setFillColor.apply(null, color);
-                const setDrawColor = (color) => doc.setDrawColor.apply(null, color);
+        // --- VARIABLE MAPPING & HELPER FUNCTIONS ---
+        const customerName = customerNameInput.value.trim() || 'Customer';
+        const phoneNumberFull = "91" + phoneNumberInput.value.trim();
+        const currentMonthName = currentDate.toLocaleString('default', { month: 'long' });
+        const currentYear = currentDate.getFullYear();
+        const currentMonth = currentDate.getMonth();
 
-                // --- PAGE 1 ---
-                setFillColor(colors.primary);
-                doc.rect(0, 0, doc.internal.pageSize.width, 45, 'F');
+        const pricePerLiter = parseFloat(pricePerLiterInput.value) || 0;
+        const totalLiters = Array.from(selectedDays.values()).reduce((sum, liters) => sum + liters, 0);
+        const totalAmount = totalLiters * pricePerLiter;
+        const totalDaysCount = selectedDays.size;
+        const actualDailySales = selectedDays;
 
-                setColor(colors.white);
-                doc.setFont('helvetica', 'bold');
-                doc.setFontSize(22);
-                doc.text('Shreenathji Gir Gaushala', doc.internal.pageSize.width / 2, 17, { align: 'center' });
+        const colors = {
+            primary: [26, 188, 156],   // Teal
+            secondary: [44, 62, 80],    // Dark Blue-Gray
+            accent: [231, 76, 60],     // Red
+            success: [39, 174, 96],    // Green
+            dark: [52, 73, 94],        // Dark Gray
+            medium: [149, 165, 166],   // Medium Gray
+            light: [236, 240, 241],    // Light Gray
+            white: [255, 255, 255]
+        };
 
-                doc.setFont('helvetica', 'normal');
-                doc.setFontSize(12);
-                doc.text('Fresh Milk Delivery Service', doc.internal.pageSize.width / 2, 28, { align: 'center' });
+        const setColor = (color) => doc.setTextColor.apply(null, color);
+        const setFillColor = (color) => doc.setFillColor.apply(null, color);
+        const setDrawColor = (color) => doc.setDrawColor.apply(null, color);
 
-                setColor(colors.white);
-                doc.setFont('helvetica', 'bold');
-                doc.setFontSize(18);
-                doc.text('Invoice', doc.internal.pageSize.width / 2, 38, { align: 'center' });
+        // --- PAGE 1 ---
+        setFillColor(colors.primary);
+        doc.rect(0, 0, doc.internal.pageSize.width, 45, 'F');
 
-                let yPos = 70;
+        setColor(colors.white);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(22);
+        doc.text('Shreenathji Gir Gaushala', doc.internal.pageSize.width / 2, 17, { align: 'center' });
 
-                setFillColor(colors.light);
-                setDrawColor(colors.medium);
-                doc.setLineWidth(0.5);
-                doc.rect(20, yPos, 85, 40, 'FD'); // Using standard rect for reliability
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(12);
+        doc.text('Fresh Milk Delivery Service', doc.internal.pageSize.width / 2, 28, { align: 'center' });
 
-                setColor(colors.dark);
-                doc.setFontSize(14);
-                doc.setFont('helvetica', 'bold');
-                doc.text('Bill To:', 25, yPos + 10);
+        setColor(colors.white);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(18);
+        doc.text('Invoice', doc.internal.pageSize.width / 2, 38, { align: 'center' });
 
-                doc.setFontSize(12);
-                doc.setFont('helvetica', 'normal');
-                doc.text(customerName, 25, yPos + 20);
-                doc.text(`Phone: +${phoneNumberFull}`, 25, yPos + 28);
-                
-                setFillColor([248, 249, 250]);
-                doc.rect(110, yPos, 85, 40, 'FD'); // Using standard rect for reliability
+        let yPos = 70;
 
-                setColor(colors.dark);
-                doc.setFontSize(14);
-                doc.setFont('helvetica', 'bold');
-                doc.text('Summary:', 115, yPos + 10);
+        setFillColor(colors.light);
+        setDrawColor(colors.medium);
+        doc.setLineWidth(0.5);
+        doc.rect(20, yPos, 85, 40, 'FD'); // Using standard rect for reliability
 
-                doc.setFontSize(12);
-                doc.setFont('helvetica', 'normal');
-                doc.text(`Period: ${currentMonthName} ${currentYear}`, 115, yPos + 20);
-                doc.text(`Total Quantity: ${totalLiters.toFixed(1)} L`, 115, yPos + 28);
-                doc.text(`Rate: Rs. ${pricePerLiter.toFixed(2)}/L`, 115, yPos + 36);
+        setColor(colors.dark);
+        doc.setFontSize(14);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Bill To:', 25, yPos + 10);
 
-                yPos += 60;
+        doc.setFontSize(12);
+        doc.setFont('helvetica', 'normal');
+        doc.text(customerName, 25, yPos + 20);
+        doc.text(`Phone: +${phoneNumberFull}`, 25, yPos + 28);
 
-                setFillColor(colors.primary);
-                setDrawColor(colors.primary);
-                doc.rect(20, yPos, 175, 12, 'FD');
-                
-                setColor(colors.white);
-                doc.setFontSize(11);
-                doc.setFont('helvetica', 'bold');
-                doc.text('Description', 25, yPos + 8);
-                doc.text('Days', 80, yPos + 8, { align: 'center' });
-                doc.text('Quantity', 110, yPos + 8, { align: 'center' });
-                doc.text('Rate', 140, yPos + 8, { align: 'center' });
-                doc.text('Amount', 175, yPos + 8, { align: 'center' });
+        setFillColor([248, 249, 250]);
+        doc.rect(110, yPos, 85, 40, 'FD'); // Using standard rect for reliability
 
-                yPos += 12;
+        setColor(colors.dark);
+        doc.setFontSize(14);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Summary:', 115, yPos + 10);
 
-                setFillColor(colors.white);
-                setDrawColor(colors.light);
-                doc.rect(20, yPos, 175, 15, 'FD');
-                
-                setColor(colors.dark);
-                doc.setFontSize(11);
-                doc.setFont('helvetica', 'normal');
-                doc.text('Fresh Gir Cow Milk', 25, yPos + 10);
-                doc.text(totalDaysCount.toString(), 80, yPos + 10, { align: 'center' });
-                doc.text(`${totalLiters.toFixed(1)} L`, 110, yPos + 10, { align: 'center' });
-                doc.text(`Rs. ${pricePerLiter.toFixed(2)}`, 140, yPos + 10, { align: 'center' });
-                doc.text(`Rs. ${totalAmount.toFixed(2)}`, 175, yPos + 10, { align: 'center' });
+        doc.setFontSize(12);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`Period: ${currentMonthName} ${currentYear}`, 115, yPos + 20);
+        doc.text(`Total Quantity: ${totalLiters.toFixed(1)} L`, 115, yPos + 28);
+        doc.text(`Rate: Rs. ${pricePerLiter.toFixed(2)}/L`, 115, yPos + 36);
 
-                yPos += 25;
+        yPos += 60;
 
-                const totalBoxX = 65;
-                const totalBoxY = yPos;
-                const totalBoxWidth = 80;
-                const totalBoxHeight = 25;
-                const totalBoxCenter = totalBoxX + totalBoxWidth / 2;
+        setFillColor(colors.primary);
+        setDrawColor(colors.primary);
+        doc.rect(20, yPos, 175, 12, 'FD');
 
-                setFillColor(colors.accent);
-                setDrawColor(colors.accent);
-                doc.rect(totalBoxX, totalBoxY, totalBoxWidth, totalBoxHeight, 'FD'); // Using standard rect for reliability
+        setColor(colors.white);
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Description', 25, yPos + 8);
+        doc.text('Days', 80, yPos + 8, { align: 'center' });
+        doc.text('Quantity', 110, yPos + 8, { align: 'center' });
+        doc.text('Rate', 140, yPos + 8, { align: 'center' });
+        doc.text('Amount', 175, yPos + 8, { align: 'center' });
 
-                setColor(colors.white);
-                doc.setFont('helvetica', 'bold');
-                doc.setFontSize(12);
-                doc.text('TOTAL AMOUNT', totalBoxCenter, totalBoxY + 9, { align: 'center' });
-                doc.setFontSize(18);
-                doc.text(`Rs. ${totalAmount.toFixed(2)}`, totalBoxCenter, totalBoxY + 19, { align: 'center' });
+        yPos += 12;
 
-            yPos = doc.internal.pageSize.height - 40;
-            setColor(colors.medium);
-            doc.setFontSize(10);
-            doc.text('Thank you for choosing Shreenathji Gir Gaushala!', doc.internal.pageSize.width / 2, yPos, { align: 'center' });
-            doc.text('For any queries, please contact us.', doc.internal.pageSize.width / 2, yPos + 8, { align: 'center' });
+        setFillColor(colors.white);
+        setDrawColor(colors.light);
+        doc.rect(20, yPos, 175, 15, 'FD');
 
-            // --- PAGE 2 ---
-            doc.addPage();
-                
-            setFillColor(colors.secondary);
-            doc.rect(0, 0, doc.internal.pageSize.width, 40, 'F');
-                
+        setColor(colors.dark);
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'normal');
+        doc.text('Fresh Gir Cow Milk', 25, yPos + 10);
+        doc.text(totalDaysCount.toString(), 80, yPos + 10, { align: 'center' });
+        doc.text(`${totalLiters.toFixed(1)} L`, 110, yPos + 10, { align: 'center' });
+        doc.text(`Rs. ${pricePerLiter.toFixed(2)}`, 140, yPos + 10, { align: 'center' });
+        doc.text(`Rs. ${totalAmount.toFixed(2)}`, 175, yPos + 10, { align: 'center' });
+
+        yPos += 25;
+
+        const totalBoxX = 65;
+        const totalBoxY = yPos;
+        const totalBoxWidth = 80;
+        const totalBoxHeight = 25;
+        const totalBoxCenter = totalBoxX + totalBoxWidth / 2;
+
+        setFillColor(colors.accent);
+        setDrawColor(colors.accent);
+        doc.rect(totalBoxX, totalBoxY, totalBoxWidth, totalBoxHeight, 'FD'); // Using standard rect for reliability
+
+        setColor(colors.white);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.text('TOTAL AMOUNT', totalBoxCenter, totalBoxY + 9, { align: 'center' });
+        doc.setFontSize(18);
+        doc.text(`Rs. ${totalAmount.toFixed(2)}`, totalBoxCenter, totalBoxY + 19, { align: 'center' });
+
+        yPos = doc.internal.pageSize.height - 40;
+        setColor(colors.medium);
+        doc.setFontSize(10);
+        doc.text('Thank you for choosing Shreenathji Gir Gaushala!', doc.internal.pageSize.width / 2, yPos, { align: 'center' });
+        doc.text('For any queries, please contact us.', doc.internal.pageSize.width / 2, yPos + 8, { align: 'center' });
+
+        // --- PAGE 2 ---
+        doc.addPage();
+
+        setFillColor(colors.secondary);
+        doc.rect(0, 0, doc.internal.pageSize.width, 40, 'F');
+
+        setColor(colors.white);
+        doc.setFontSize(20);
+        doc.setFont('helvetica', 'bold');
+        doc.text('Daily Delivery Schedule', doc.internal.pageSize.width / 2, 20, { align: 'center' });
+        doc.setFontSize(12);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`${currentMonthName} ${currentYear}`, doc.internal.pageSize.width / 2, 30, { align: 'center' });
+
+        yPos = 60;
+
+        const startX = 20;
+        const cellWidth = (doc.internal.pageSize.width - 40) / 7;
+        const cellHeight = 30;
+
+        const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const weekdayColors = [colors.accent, colors.primary, colors.primary, colors.primary, colors.primary, colors.primary, colors.success];
+
+        for (let i = 0; i < weekdays.length; i++) {
+            setFillColor(weekdayColors[i]);
+            doc.rect(startX + (i * cellWidth), yPos, cellWidth, 15, 'F');
+
             setColor(colors.white);
-            doc.setFontSize(20);
-            doc.setFont('helvetica', 'bold');
-            doc.text('Daily Delivery Schedule', doc.internal.pageSize.width / 2, 20, { align: 'center' });
-            doc.setFontSize(12);
-            doc.setFont('helvetica', 'normal');
-            doc.text(`${currentMonthName} ${currentYear}`, doc.internal.pageSize.width / 2, 30, { align: 'center' });
-
-            yPos = 60;
-
-            const startX = 20;
-            const cellWidth = (doc.internal.pageSize.width - 40) / 7;
-            const cellHeight = 30;
-
-            const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-            const weekdayColors = [colors.accent, colors.primary, colors.primary, colors.primary, colors.primary, colors.primary, colors.success];
-
-            for (let i = 0; i < weekdays.length; i++) {
-                setFillColor(weekdayColors[i]);
-                doc.rect(startX + (i * cellWidth), yPos, cellWidth, 15, 'F');
-                    
-                setColor(colors.white);
-                doc.setFontSize(10);
-                doc.setFont('helvetica', 'bold');
-                doc.text(weekdays[i], startX + (i * cellWidth) + (cellWidth / 2), yPos + 10, { align: 'center' });
-            }
-            yPos += 15;
-
-            const firstDayOfMonthIndex = new Date(currentYear, currentMonth, 1).getDay();
-            const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-
-            let dayCounter = 1;
-            let currentDayInWeek = firstDayOfMonthIndex;
-            let currentWeekRow = 0;
-                
-            doc.setLineWidth(0.2); // Set line width for grid borders
-
-            for (let i = 0; i < firstDayOfMonthIndex; i++) {
-                const x = startX + (i * cellWidth);
-                const y = yPos + (currentWeekRow * cellHeight);
-                    
-                setFillColor([250, 250, 250]);
-                setDrawColor(colors.medium); // More visible border
-                doc.rect(x, y, cellWidth, cellHeight, 'FD');
-            }
-
-            while (dayCounter <= daysInMonth) {
-                const x = startX + (currentDayInWeek * cellWidth);
-                const y = yPos + (currentWeekRow * cellHeight);
-
-                const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(dayCounter).padStart(2, '0')}`;
-                const liters = actualDailySales.get(dateStr) || 0;
-
-                if (liters > 0) {
-                    setFillColor([232, 245, 233]); 
-                } else {
-                    setFillColor(colors.white);
-                }
-                setDrawColor(colors.medium); // More visible border
-                doc.rect(x, y, cellWidth, cellHeight, 'FD');
-
-                setColor(colors.dark);
-                doc.setFontSize(12);
-                doc.setFont('helvetica', 'bold');
-                doc.text(String(dayCounter), x + 3, y + 8);
-
-                if (liters > 0) {
-                    setColor(colors.success);
-                    doc.setFontSize(11);
-                    doc.setFont('helvetica', 'bold');
-                    doc.text(`${liters.toFixed(1)} L`, x + (cellWidth / 2), y + 20, { align: 'center' });
-
-                    setFillColor(colors.success);
-                    doc.circle(x + cellWidth - 8, y + 8, 2, 'F');
-                } else {
-                    setColor(colors.medium);
-                    doc.setFontSize(8);
-                    doc.text('No Delivery', x + (cellWidth / 2), y + 20, { align: 'center' });
-                }
-
-                dayCounter++;
-                currentDayInWeek++;
-
-                if (currentDayInWeek > 6) {
-                    currentDayInWeek = 0;
-                    currentWeekRow++;
-                }
-            }
-
-            const legendY = yPos + (currentWeekRow + 1) * cellHeight + 10;
-                
-            setFillColor([232, 245, 233]);
-            doc.rect(20, legendY, 8, 8, 'F');
-            setColor(colors.dark);
             doc.setFontSize(10);
-            doc.text('Delivery Day', 32, legendY + 6);
-                
-            setFillColor(colors.white);
-            setDrawColor(colors.light);
-            doc.rect(20, legendY + 13, 8, 8, 'FD');
-            doc.text('No Delivery', 32, legendY + 19);
+            doc.setFont('helvetica', 'bold');
+            doc.text(weekdays[i], startX + (i * cellWidth) + (cellWidth / 2), yPos + 10, { align: 'center' });
+        }
+        yPos += 15;
 
-            const pageCount = doc.internal.getNumberOfPages();
-            for (let i = 1; i <= pageCount; i++) {
-                doc.setPage(i);
+        const firstDayOfMonthIndex = new Date(currentYear, currentMonth, 1).getDay();
+        const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+
+        let dayCounter = 1;
+        let currentDayInWeek = firstDayOfMonthIndex;
+        let currentWeekRow = 0;
+
+        doc.setLineWidth(0.2); // Set line width for grid borders
+
+        for (let i = 0; i < firstDayOfMonthIndex; i++) {
+            const x = startX + (i * cellWidth);
+            const y = yPos + (currentWeekRow * cellHeight);
+
+            setFillColor([250, 250, 250]);
+            setDrawColor(colors.medium); // More visible border
+            doc.rect(x, y, cellWidth, cellHeight, 'FD');
+        }
+
+        while (dayCounter <= daysInMonth) {
+            const x = startX + (currentDayInWeek * cellWidth);
+            const y = yPos + (currentWeekRow * cellHeight);
+
+            const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(dayCounter).padStart(2, '0')}`;
+            const liters = actualDailySales.get(dateStr) || 0;
+
+            if (liters > 0) {
+                setFillColor([232, 245, 233]);
+            } else {
+                setFillColor(colors.white);
+            }
+            setDrawColor(colors.medium); // More visible border
+            doc.rect(x, y, cellWidth, cellHeight, 'FD');
+
+            setColor(colors.dark);
+            doc.setFontSize(12);
+            doc.setFont('helvetica', 'bold');
+            doc.text(String(dayCounter), x + 3, y + 8);
+
+            if (liters > 0) {
+                setColor(colors.success);
+                doc.setFontSize(11);
+                doc.setFont('helvetica', 'bold');
+                doc.text(`${liters.toFixed(1)} L`, x + (cellWidth / 2), y + 20, { align: 'center' });
+
+                setFillColor(colors.success);
+                doc.circle(x + cellWidth - 8, y + 8, 2, 'F');
+            } else {
                 setColor(colors.medium);
                 doc.setFontSize(8);
-                doc.text(`Page ${i} of ${pageCount}`, doc.internal.pageSize.width / 2, doc.internal.pageSize.height - 10, { align: 'center' });
+                doc.text('No Delivery', x + (cellWidth / 2), y + 20, { align: 'center' });
             }
-                
-            const pdfName = `${customerName} ${currentMonthName} Bill.pdf`;
-            doc.save(pdfName);
-        });
+
+            dayCounter++;
+            currentDayInWeek++;
+
+            if (currentDayInWeek > 6) {
+                currentDayInWeek = 0;
+                currentWeekRow++;
+            }
+        }
+
+        const legendY = yPos + (currentWeekRow + 1) * cellHeight + 10;
+
+        setFillColor([232, 245, 233]);
+        doc.rect(20, legendY, 8, 8, 'F');
+        setColor(colors.dark);
+        doc.setFontSize(10);
+        doc.text('Delivery Day', 32, legendY + 6);
+
+        setFillColor(colors.white);
+        setDrawColor(colors.light);
+        doc.rect(20, legendY + 13, 8, 8, 'FD');
+        doc.text('No Delivery', 32, legendY + 19);
+
+        const pageCount = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= pageCount; i++) {
+            doc.setPage(i);
+            setColor(colors.medium);
+            doc.setFontSize(8);
+            doc.text(`Page ${i} of ${pageCount}`, doc.internal.pageSize.width / 2, doc.internal.pageSize.height - 10, { align: 'center' });
+        }
+
+        const pdfName = `${customerName} ${currentMonthName} Bill.pdf`;
+        doc.save(pdfName);
+    });
 
 
-addDataBtn.addEventListener('click', () => {
+// Replace the existing addDataBtn event listener (around line 550) with this:
+addDataBtn.addEventListener('click', async () => {
     const customerName = customerNameInput.value.trim();
     const mobileNumber = phoneNumberInput.value.trim();
     const billingPeriod = monthYearEl.textContent;
-    const milkQuantity = totalLitersEl.textContent.replace(' Liters', '');
+    const totalLiters = Array.from(selectedDays.values()).reduce((sum, liters) => sum + liters, 0);
     const pricePerLiter = pricePerLiterInput.value.trim();
-    const totalAmount = totalAmountEl.textContent.replace('₹ ', '');
+    const totalAmount = totalLiters * parseFloat(pricePerLiter);
 
     if (!customerName || !mobileNumber || selectedDays.size === 0) {
         showAlert('Please fill customer details and select at least one day.');
         return;
     }
 
-    const data = {
-        customerName,
-        mobileNumber,
-        billingPeriod,
-        milkQuantity,
-        pricePerLiter,
-        totalAmount,
-        secret: window.SECRET_KEY // 🔹 Secure key from config.js
-    };
+    // Show loading state
+    const originalText = addDataBtn.textContent;
+    const originalIcon = addDataBtn.querySelector('svg');
+    addDataBtn.disabled = true;
+    addDataBtn.innerHTML = `
+        <svg class="w-5 h-5 mr-2 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 2v4m0 12v4m8.485-8.485l-2.828 2.828M5.757 5.757L2.929 8.585M20 12h-4M8 12H4m13.314-5.314l-2.828 2.828m-8.486 8.486l-2.828-2.828"></path>
+        </svg>
+        Processing...
+    `;
 
-    fetch(window.GOOGLE_SHEET_WEBAPP_URL, {
-        method: "POST",
-        mode: "no-cors",
-        body: JSON.stringify(data),
-        headers: { "Content-Type": "application/json" }
-    })
-    .then(() => {
-        showAlert("✅ Data added to Google Sheet!");
-    })
-    .catch(err => showAlert("Error: " + err));
+    try {
+        // Prepare Google Sheets data
+        const googleSheetsData = {
+            customerName,
+            mobileNumber,
+            billingPeriod,
+            milkQuantity: `${totalLiters.toFixed(2)}`,
+            pricePerLiter,
+            totalAmount: `${totalAmount.toFixed(2)}`,
+            secret: window.SECRET_KEY
+        };
+
+        // Run all operations in parallel for speed
+        const [customerResult, billResult, googleSheetsResult] = await Promise.allSettled([
+            saveCustomerToDatabase(),
+            saveBillToDatabase(),
+            fetch(window.GOOGLE_SHEET_WEBAPP_URL, {
+                method: "POST",
+                mode: "no-cors",
+                body: JSON.stringify(googleSheetsData),
+                headers: { "Content-Type": "application/json" }
+            })
+        ]);
+
+        // Check results
+        const customerSuccess = customerResult.status === 'fulfilled' && customerResult.value;
+        const billSuccess = billResult.status === 'fulfilled' && billResult.value;
+        const googleSheetsSuccess = googleSheetsResult.status === 'fulfilled';
+
+        let successMessage = "✅ ";
+        let hasErrors = false;
+
+        if (customerSuccess) successMessage += "Customer saved, ";
+        else hasErrors = true;
+
+        if (billSuccess) successMessage += "Bill recorded, ";
+        else hasErrors = true;
+
+        if (googleSheetsSuccess) successMessage += "Data sent to Google Sheet!";
+        else {
+            successMessage += "Google Sheet update failed.";
+            hasErrors = true;
+        }
+
+        if (hasErrors) {
+            successMessage = "⚠️ " + successMessage + " (Some operations may have failed - check console for details)";
+        }
+
+        showAlert(successMessage);
+
+    } catch (error) {
+        console.error('Unexpected error:', error);
+        showAlert("❌ An unexpected error occurred. Please try again.");
+    } finally {
+        // Restore button state
+        addDataBtn.disabled = false;
+        addDataBtn.innerHTML = `
+            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+            </svg>
+            Add Data
+        `;
+    }
 });
 
+    // --- Profile Event Listeners ---
+    profileBtn.addEventListener('click', () => {
+        profileModal.classList.remove('hidden');
+        customerSearch.focus();
+    });
 
+    profileCloseBtn.addEventListener('click', () => {
+        profileModal.classList.add('hidden');
+        customerSearch.value = '';
+        searchResults.classList.add('hidden');
+    });
+
+    customerSearch.addEventListener('input', (e) => {
+        searchCustomers(e.target.value);
+    });
+
+    newCustomerBtn.addEventListener('click', () => {
+        customerNameInput.value = '';
+        phoneNumberInput.value = '';
+        profileModal.classList.add('hidden');
+        customerNameInput.focus();
+    });
+
+    // Close profile modal when clicking outside
+    profileModal.addEventListener('click', (e) => {
+        if (e.target === profileModal) {
+            profileModal.classList.add('hidden');
+            customerSearch.value = '';
+            searchResults.classList.add('hidden');
+        }
+    });
 
 
     // --- Initial Load ---
